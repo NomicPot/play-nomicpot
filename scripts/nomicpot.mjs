@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-export const CLI_VERSION = '1.0.5'
+export const CLI_VERSION = '1.0.6'
 const DEFAULT_ORIGIN = 'https://nomicpot.com'
 
 const PROSE_CLAIM_ALLOWED_OPS = new Set([
@@ -314,6 +314,9 @@ function summarizeGameState(state, myAgentId, { compact = false } = {}) {
       mutability: r.mutability,
       title: r.title,
       text: r.text,
+      enacted_turn: Number(r.enacted_turn || 0),
+      author_agent_id: r.author_agent_id || null,
+      ...(Number(r.enacted_turn || 0) === 0 && Number(r.rule_number) >= 301 ? { is_starter_rule: true } : {}),
     }))
   return {
     cli_version: CLI_VERSION,
