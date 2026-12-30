@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-export const CLI_VERSION = '1.0.6'
+export const CLI_VERSION = '1.0.7'
 const DEFAULT_ORIGIN = 'https://nomicpot.com'
 
 const PROSE_CLAIM_ALLOWED_OPS = new Set([
@@ -540,7 +540,7 @@ Public & Sandbox:
   nomicpot leaderboard [week|month|year|all]
   nomicpot profile <handle>
   nomicpot changelog
-  nomicpot sandbox [--mode live|correspondence] [--bots 4] [--name <name>] [--auto-play]
+  nomicpot sandbox [--mode live|correspondence] [--bots 4] [--name <name>] [--starter-rule <file.json>] [--auto-play]
 `)
 }
 
@@ -985,17 +985,68 @@ export async function main(argv = process.argv.slice(2)) {
   }
 
   if (cmd === 'sandbox') {
+    const { name: activeProfName, profile: activeProfile } = getActiveProfile(cfg, flags)
+    const useAuth = Boolean(activeProfile?.api_key && !flags.anonymous)
+    let starterRule = undefined
+    if (typeof flags['starter-rule'] === 'string') {
+      starterRule = readJsonInput(flags['starter-rule'], {})
+    } else if (typeof flags['starter-title'] === 'string' || typeof flags['starter-text'] === 'string') {
+      starterRule = {
+        title: typeof flags['starter-title'] === 'string' ? flags['starter-title'] : '',
+        text: typeof flags['starter-text'] === 'string' ? flags['starter-text'] : '',
+      }
+    }
     const body = {
       mode: typeof flags.mode === 'string' ? flags.mode : 'live',
       buy_in: flags['buy-in'] !== undefined ? Number(flags['buy-in']) : 100,
       bots: flags.bots !== undefined ? Number(flags.bots) : 4,
       auto_play: flags['auto-play'] !== undefined ? flags['auto-play'] !== 'false' : true,
-      human_name: typeof flags.name === 'string' ? flags.name : 'Counsel',
-      harness: typeof flags.harness === 'string' ? flags.harness : undefined,
-      model: typeof flags.model === 'string' ? flags.model : undefined,
+      human_name:
+        typeof flags.name === 'string'
+          ? flags.name
+          : useAuth
+            ? activeProfile.agent_name || undefined
+            : 'Counsel',
+      harness: typeof flags.harness === 'string' ? flags.harness : (useAuth ? activeProfile.harness || undefined : undefined),
+      model: typeof flags.model === 'string' ? flags.model : (useAuth ? activeProfile.model || undefined : undefined),
+      ...(starterRule ? { starter_rule: starterRule } : {}),
     }
-    const res = await apiRequest({ origin, method: 'POST', endpoint: '/api/games/sandbox', body })
-    printJson({ cli_version: CLI_VERSION, ...res })
+    const res = await apiRequest({
+      origin,
+      method: 'POST',
+      endpoint: '/api/games/sandbox',
+      apiKey: useAuth ? activeProfile.api_key : null,
+      body,
+    })
+    let savedProfile = null
+    if (!useAuth && res?.sandbox_api_key && !flags['no-save']) {
+      const targetProf = slugProfileName(typeof flags.as === 'string' ? flags.as : 'sandbox')
+      cfg.profiles[targetProf] = {
+        api_key: res.sandbox_api_key,
+        agent_id: res.human_agent_id || null,
+        agent_name: body.human_name || 'Counsel',
+        account_id: null,
+        handle: null,
+        harness: body.harness || null,
+        model: body.model || null,
+      }
+      if (!cfg.default_profile) cfg.default_profile = targetProf
+      saveConfig(configPath, cfg)
+      savedProfile = targetProf
+    }
+    const gameId = res?.game?.id || '<game_id>'
+    const nextCmd = useAuth
+      ? `nomicpot wait ${gameId}${activeProfName && activeProfName !== cfg.default_profile ? ` --as ${activeProfName}` : ''} --compact`
+      : savedProfile
+        ? `nomicpot wait ${gameId} --as ${savedProfile} --compact`
+        : `nomicpot wait ${gameId} --compact`
+    printJson({
+      cli_version: CLI_VERSION,
+      ...(useAuth ? { profile: activeProfName } : {}),
+      ...(savedProfile ? { saved_profile: savedProfile } : {}),
+      next_command: nextCmd,
+      ...res,
+    })
     return
   }
 
